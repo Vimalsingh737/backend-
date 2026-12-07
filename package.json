@@ -5,7 +5,7 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "dev": "nodemon src/index.js"
+    "dev": "nodemon -r dotenv/config --experimental-json-modules src/index.js"
   },
   "keywords": [
     "javscript",
@@ -19,6 +19,9 @@
   "dependencies": {
     "-": "^0.0.1-security.1",
     "D": "^1.0.0",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "mongoose": "^9.13.2",
     "prettier": "^3.10.1"
   }
 }
