@@ -3,4 +3,21 @@ import connectDB from "./db/index.js"
 dotenv.config({
     path:'./env'
 })
- connectDB()
+
+
+
+
+ connectDB() /* it return promise*/ 
+ .then(()=>{
+     app.on("error",(error)=>{
+        console.log("ERRR:",error);
+        throw error
+     })
+
+    app.listen(process.env.PORT || 8000 ,()=>{
+    console.log(`sever is running at port : ${process.env.PORT}`);
+ })
+ })
+ .catch((err)=>{
+    console.log("MONGO DB  Connection failed !!!", err);
+ })
