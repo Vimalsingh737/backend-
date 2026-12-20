@@ -4,6 +4,7 @@ import{User} from "../models/user.model.js"
 import {uploadOnCloudinary} from "../utils/cloudinary.js"
 import { ApiResponse } from "../utils/ApiResponse.js";
 import jwt from "jsonwebtoken";
+import mongoose from "mongoose"
 const generateAccessAndRefereshTokens = async(userId) =>{
     try {
         const user = await User.findById(userId)
@@ -24,11 +25,15 @@ const generateAccessAndRefereshTokens = async(userId) =>{
 const registerUser=asyncHandler(async(req,res)=>{
          const {fullName,email,username,password}=req.body
         // console.log("email: ", email);
-         if (
-        [fullName, email, username, password].some((field) => field?.trim() === "")
-    ) {
-        throw new ApiError(400, "All fields are required")
-    }
+       if (
+    [fullName, email, username, password].some(
+        (field) =>
+            typeof field !== "string" ||
+            field.trim() === ""
+    )
+) {
+    throw new ApiError(400, "All fields are required")
+}
 
     
     const existedUser = await User.findOne({
@@ -40,7 +45,7 @@ const registerUser=asyncHandler(async(req,res)=>{
     }
     //console.log(req.files);
 
-    const avatarLocalPath = req.files?.avatar[0]?.path;
+    const avatarLocalPath = req.files?.avatar?.[0]?.path
     //console.log(avatarLocalPath);
     //const coverImageLocalPath = req.files?.coverImage[0]?.path;
 
@@ -194,7 +199,8 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
             secure: true
         }
     
-        const {accessToken, newRefreshToken} = await generateAccessAndRefereshTokens(user._id)
+       const { accessToken, refreshToken: newRefreshToken } =
+    await generateAccessAndRefereshTokens(user._id)
     
         return res
         .status(200)
@@ -261,7 +267,7 @@ const updateAccountDetails = asyncHandler(async(req, res) => {
         },
         {new: true}
         
-    ).select("-password")
+    ).select("-password -refreshToken")
 
     return res
     .status(200)
@@ -292,7 +298,7 @@ const updateUserAvatar = asyncHandler(async(req, res) => {
             }
         },
         {new: true}
-    ).select("-password")
+    ).select("-password -refreshToken")
 
     return res
     .status(200)
@@ -326,7 +332,7 @@ const updateUserCoverImage = asyncHandler(async(req, res) => {
             }
         },
         {new: true}
-    ).select("-password")
+    ).select("-password -refreshToken")
 
     return res
     .status(200)
