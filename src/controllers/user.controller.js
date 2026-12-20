@@ -23,7 +23,7 @@ const generateAccessAndRefereshTokens = async(userId) =>{
 }
 
 const registerUser=asyncHandler(async(req,res)=>{
-         const {fullName,email,username,password}=req.body
+         const {fullName,email,username,password}=req.body || {}
         // console.log("email: ", email);
        if (
     [fullName, email, username, password].some(
@@ -60,11 +60,12 @@ const registerUser=asyncHandler(async(req,res)=>{
     }
 
     const avatar = await uploadOnCloudinary(avatarLocalPath)
-    const coverImage = await uploadOnCloudinary(coverImageLocalPath)
 
-    if (!avatar) {
-        throw new ApiError(400, "Avatar file is required")
+    if (!avatar?.url) {
+        throw new ApiError(502, "Avatar upload failed")
     }
+
+    const coverImage = await uploadOnCloudinary(coverImageLocalPath)
     const user = await User.create({
         fullName,
         avatar: avatar.url,
@@ -82,7 +83,7 @@ const registerUser=asyncHandler(async(req,res)=>{
     }
 
     return res.status(201).json(
-        new ApiResponse(200, createdUser, "User registered Successfully")
+        new ApiResponse(201, createdUser, "User registered Successfully")
     )
 
 
@@ -95,22 +96,27 @@ const loginUser = asyncHandler(async (req, res) =>{
     //access and referesh token
     //send cookie
 
-    const {email, username, password} = req.body
-    console.log(email);
+    const {email, username, password} = req.body || {}
 
-    if (!username && !email) {
+    if (typeof password !== "string" || !password) {
+        throw new ApiError(400, "Password is required")
+    }
+
+    const conditions = []
+
+    if (typeof username === "string" && username.trim()) {
+        conditions.push({username: username.trim().toLowerCase()})
+    }
+
+    if (typeof email === "string" && email.trim()) {
+        conditions.push({email: email.trim().toLowerCase()})
+    }
+
+    if (conditions.length === 0) {
         throw new ApiError(400, "username or email is required")
     }
-    
-    // Here is an alternative of above code based on logic discussed in video:
-    // if (!(username || email)) {
-    //     throw new ApiError(400, "username or email is required")
-        
-    // }
 
-    const user = await User.findOne({
-        $or: [{username}, {email}]
-    })
+    const user = await User.findOne({ $or: conditions })
 
     if (!user) {
         throw new ApiError(404, "User does not exist")
@@ -171,7 +177,7 @@ const logoutUser = asyncHandler(async(req, res) => {
     .json(new ApiResponse(200, {}, "User logged Out"))
 })
 const refreshAccessToken = asyncHandler(async (req, res) => {
-    const incomingRefreshToken = req.cookies.refreshToken || req.body.refreshToken
+    const incomingRefreshToken = req.cookies?.refreshToken || req.body?.refreshToken
 
     if (!incomingRefreshToken) {
         throw new ApiError(401, "unauthorized request")
@@ -220,11 +226,23 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
 })
 
 const changeCurrentPassword = asyncHandler(async(req, res) => {
-    const {oldPassword, newPassword} = req.body
+    const {oldPassword, newPassword} = req.body || {}
 
-    
+    if (
+        typeof oldPassword !== "string" ||
+        !oldPassword.trim() ||
+        typeof newPassword !== "string" ||
+        !newPassword.trim()
+    ) {
+        throw new ApiError(400, "Both passwords are required")
+    }
 
     const user = await User.findById(req.user?._id)
+
+    if (!user) {
+        throw new ApiError(404, "User not found")
+    }
+
     const isPasswordCorrect = await user.isPasswordCorrect(oldPassword)
 
     if (!isPasswordCorrect) {
@@ -232,7 +250,8 @@ const changeCurrentPassword = asyncHandler(async(req, res) => {
     }
 
     user.password = newPassword
-    await user.save({validateBeforeSave: false})
+    user.refreshToken = undefined
+    await user.save()
 
     return res
     .status(200)
@@ -251,9 +270,14 @@ const getCurrentUser = asyncHandler(async(req, res) => {
 })
 
 const updateAccountDetails = asyncHandler(async(req, res) => {
-    const {fullName, email} = req.body
+    const {fullName, email} = req.body || {}
 
-    if (!fullName || !email) {
+    if (
+        typeof fullName !== "string" ||
+        !fullName.trim() ||
+        typeof email !== "string" ||
+        !email.trim()
+    ) {
         throw new ApiError(400, "All fields are required")
     }
 
@@ -265,7 +289,7 @@ const updateAccountDetails = asyncHandler(async(req, res) => {
                 email: email
             }
         },
-        {new: true}
+        {new: true, runValidators: true}
         
     ).select("-password -refreshToken")
 
@@ -285,8 +309,8 @@ const updateUserAvatar = asyncHandler(async(req, res) => {
 
     const avatar = await uploadOnCloudinary(avatarLocalPath)
 
-    if (!avatar.url) {
-        throw new ApiError(400, "Error while uploading on avatar")
+    if (!avatar?.url) {
+        throw new ApiError(502, "Avatar upload failed")
         
     }
 
@@ -319,8 +343,8 @@ const updateUserCoverImage = asyncHandler(async(req, res) => {
 
     const coverImage = await uploadOnCloudinary(coverImageLocalPath)
 
-    if (!coverImage.url) {
-        throw new ApiError(400, "Error while uploading on avatar")
+    if (!coverImage?.url) {
+        throw new ApiError(502, "Cover image upload failed")
         
     }
 
@@ -426,6 +450,20 @@ const getWatchHistory = asyncHandler(async(req, res) => {
                 as: "watchHistory",
                 pipeline: [
                     {
+                        $match: {
+                            $or: [
+                                { isPublished: true },
+                                { owner: req.user._id }
+                            ]
+                        }
+                    },
+                    {
+                        $project: {
+                            videoPublicId: 0,
+                            thumbnailPublicId: 0
+                        }
+                    },
+                    {
                         $lookup: {
                             from: "users",
                             localField: "owner",
@@ -459,7 +497,7 @@ const getWatchHistory = asyncHandler(async(req, res) => {
     .json(
         new ApiResponse(
             200,
-            user[0].watchHistory,
+            user[0]?.watchHistory || [],
             "Watch history fetched successfully"
         )
     )
