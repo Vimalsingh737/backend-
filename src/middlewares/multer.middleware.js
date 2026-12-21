@@ -2,6 +2,7 @@ import multer from "multer"
 import { randomUUID } from "node:crypto"
 import { tmpdir } from "node:os"
 import { extname } from "node:path"
+import { ApiError } from "../utils/ApiError.js"
 
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
@@ -19,11 +20,11 @@ const storage = multer.diskStorage({
 const fileFilter = (req, file, cb) => {
     if (file.fieldname === "videoFile") {
         if (!file.mimetype.startsWith("video/")) {
-            return cb(new Error("Only video files are allowed"))
+            return cb(new ApiError(400, "Only video files are allowed"))
         }
     } else {
         if (!file.mimetype.startsWith("image/")) {
-            return cb(new Error("Only image files are allowed"))
+            return cb(new ApiError(400, "Only image files are allowed"))
         }
     }
 
