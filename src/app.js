@@ -38,5 +38,20 @@ app.use("/api/v1/playlist", playlistRouter)
 app.use("/api/v1/dashboard", dashboardRouter)
 
 // http://localhost:8000/api/v1/users/register
+app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err)
+
+    const statusCode = err.code === 11000
+        ? 409
+        : err.statusCode || err.status || 500
+
+    return res.status(statusCode).json({
+        success: false,
+        statusCode,
+        message: statusCode >= 500
+            ? "Internal server error"
+            : err.message
+    })
+})
 
 export { app }

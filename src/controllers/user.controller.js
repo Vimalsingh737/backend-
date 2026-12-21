@@ -239,6 +239,9 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
 
 const changeCurrentPassword = asyncHandler(async(req, res) => {
     const {oldPassword, newPassword} = req.body || {}
+    if (Buffer.byteLength(newPassword, "utf8") > 72) {
+    throw new ApiError(400, "Password exceeds 72 bytes")
+     }
 
     if (
         typeof oldPassword !== "string" ||
@@ -425,7 +428,7 @@ const getUserChannelProfile = asyncHandler(async(req, res) => {
                 isSubscribed: 1,
                 avatar: 1,
                 coverImage: 1,
-                email: 1
+                
 
             }
         }

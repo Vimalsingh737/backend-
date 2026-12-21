@@ -4,6 +4,9 @@ import { User } from "../models/user.model.js"
 import { ApiError } from "../utils/ApiError.js"
 import { ApiResponse } from "../utils/ApiResponse.js"
 import { asyncHandler } from "../utils/asyncHandler.js"
+import { Comment } from "../models/comment.model.js"
+import { Like } from "../models/like.model.js"
+import { Playlist } from "../models/playlist.model.js"
 import {
     uploadOnCloudinary,
     deleteFromCloudinary,
@@ -470,7 +473,6 @@ const deleteVideo = asyncHandler(async (req, res) => {
     validateVideoId(videoId)
 
     // Delete only if the authenticated user is the owner
-
     const video = await Video.findOneAndDelete({
         _id: videoId,
         owner: req.user._id
@@ -484,38 +486,40 @@ const deleteVideo = asyncHandler(async (req, res) => {
     }
 
     // Delete media from Cloudinary
-
     await Promise.all([
-        deleteFromCloudinary(
-            video.videoPublicId,
-            "video"
-        ),
-
-        deleteFromCloudinary(
-            video.thumbnailPublicId,
-            "image"
-        )
+        deleteFromCloudinary(video.videoPublicId, "video"),
+        deleteFromCloudinary(video.thumbnailPublicId, "image")
     ])
 
-    // Remove video from users' watch histories
+    // NEW: Find all comments associated with the video
+    const commentIds = await Comment.distinct("_id", {
+        video: video._id
+    })
 
-    try {
-        await User.updateMany(
-            {
-                watchHistory: video._id
-            },
-            {
-                $pull: {
-                    watchHistory: video._id
-                }
-            }
+    // NEW: Clean up all related database records
+    await Promise.all([
+
+        Like.deleteMany({
+            $or: [
+                { video: video._id },
+                { comment: { $in: commentIds } }
+            ]
+        }),
+
+        Comment.deleteMany({
+            video: video._id
+        }),
+
+        Playlist.updateMany(
+            { videos: video._id },
+            { $pull: { videos: video._id } }
+        ),
+
+        User.updateMany(
+            { watchHistory: video._id },
+            { $pull: { watchHistory: video._id } }
         )
-    } catch (error) {
-        console.error(
-            "Watch history cleanup failed:",
-            error.message
-        )
-    }
+    ])
 
     return res.status(200).json(
         new ApiResponse(
@@ -525,7 +529,6 @@ const deleteVideo = asyncHandler(async (req, res) => {
         )
     )
 })
-
 
 // 6. TOGGLE PUBLISH STATUS
 
