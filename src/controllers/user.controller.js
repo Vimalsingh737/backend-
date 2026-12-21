@@ -1,10 +1,15 @@
 import {asyncHandler} from "../utils/asyncHandler.js";
 import {ApiError}  from "../utils/ApiError.js"
 import{User} from "../models/user.model.js"
-import {uploadOnCloudinary} from "../utils/cloudinary.js"
+import {
+    uploadOnCloudinary,
+    deleteFromCloudinary,
+    removeLocalFile
+} from "../utils/cloudinary.js"
 import { ApiResponse } from "../utils/ApiResponse.js";
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose"
+
 const generateAccessAndRefereshTokens = async(userId) =>{
     try {
         const user = await User.findById(userId)
@@ -22,71 +27,78 @@ const generateAccessAndRefereshTokens = async(userId) =>{
     }
 }
 
-const registerUser=asyncHandler(async(req,res)=>{
-         const {fullName,email,username,password}=req.body || {}
-        // console.log("email: ", email);
-       if (
-    [fullName, email, username, password].some(
-        (field) =>
-            typeof field !== "string" ||
-            field.trim() === ""
-    )
-) {
-    throw new ApiError(400, "All fields are required")
-}
+const registerUser = asyncHandler(async (req, res) => {
+    const avatarPath = req.files?.avatar?.[0]?.path
+    const coverPath = req.files?.coverImage?.[0]?.path
+    let avatar = null
+    let cover = null
+    let saved = false
 
-    
-    const existedUser = await User.findOne({
-        $or: [{ username }, { email }]
-    })
+    try {
+        const { fullName, email, username, password } = req.body || {}
 
-    if (existedUser) {
-        throw new ApiError(409, "User with email or username already exists")
+        if ([fullName, email, username, password].some(
+            field => typeof field !== "string" || !field.trim()
+        )) {
+            throw new ApiError(400, "All fields are required")
+        }
+        if (Buffer.byteLength(password, "utf8") > 72) {
+            throw new ApiError(400, "Password exceeds bcrypt's 72-byte limit")
+        }
+
+        const normalizedEmail = email.trim().toLowerCase()
+        const normalizedUsername = username.trim().toLowerCase()
+        const existedUser = await User.findOne({
+            $or: [
+                { username: normalizedUsername },
+                { email: normalizedEmail }
+            ]
+        })
+        if (existedUser) {
+            throw new ApiError(409, "User with email or username already exists")
+        }
+
+        if (!avatarPath) throw new ApiError(400, "Avatar file is required")
+
+        avatar = await uploadOnCloudinary(avatarPath, "image")
+        if (!avatar?.secure_url || !avatar?.public_id) {
+            throw new ApiError(502, "Avatar upload failed")
+        }
+
+        if (coverPath) {
+            cover = await uploadOnCloudinary(coverPath, "image")
+            if (!cover?.secure_url || !cover?.public_id) {
+                throw new ApiError(502, "Cover image upload failed")
+            }
+        }
+
+        const user = await User.create({
+            fullName: fullName.trim(),
+            email: normalizedEmail,
+            username: normalizedUsername,
+            password,
+            avatar: avatar.secure_url,
+            avatarPublicId: avatar.public_id,
+            coverImage: cover?.secure_url || "",
+            coverImagePublicId: cover?.public_id || ""
+        })
+        saved = true
+
+        const createdUser = await User.findById(user._id)
+            .select("-password -refreshToken -avatarPublicId -coverImagePublicId")
+
+        return res.status(201).json(
+            new ApiResponse(201, createdUser, "User registered successfully")
+        )
+    } finally {
+        await Promise.all([removeLocalFile(avatarPath), removeLocalFile(coverPath)])
+        if (!saved) {
+            await Promise.all([
+                deleteFromCloudinary(avatar?.public_id, "image"),
+                deleteFromCloudinary(cover?.public_id, "image")
+            ])
+        }
     }
-    //console.log(req.files);
-
-    const avatarLocalPath = req.files?.avatar?.[0]?.path
-    //console.log(avatarLocalPath);
-    //const coverImageLocalPath = req.files?.coverImage[0]?.path;
-
-    let coverImageLocalPath;
-    if (req.files && Array.isArray(req.files.coverImage) && req.files.coverImage.length > 0) {
-        coverImageLocalPath = req.files.coverImage[0].path
-    }
-    
-
-    if (!avatarLocalPath) {
-        throw new ApiError(400, "Avatar file is required")
-    }
-
-    const avatar = await uploadOnCloudinary(avatarLocalPath)
-
-    if (!avatar?.url) {
-        throw new ApiError(502, "Avatar upload failed")
-    }
-
-    const coverImage = await uploadOnCloudinary(coverImageLocalPath)
-    const user = await User.create({
-        fullName,
-        avatar: avatar.url,
-        coverImage: coverImage?.url || "",
-        email, 
-        password,
-        username: username.toLowerCase()
-    })
-     const createdUser = await User.findById(user._id).select(
-        "-password -refreshToken"
-    )
-
-    if (!createdUser) {
-        throw new ApiError(500, "Something went wrong while registering the user")
-    }
-
-    return res.status(201).json(
-        new ApiResponse(201, createdUser, "User registered Successfully")
-    )
-
-
 })
 const loginUser = asyncHandler(async (req, res) =>{
     // req body -> data
@@ -298,71 +310,65 @@ const updateAccountDetails = asyncHandler(async(req, res) => {
     .json(new ApiResponse(200, user, "Account details updated successfully"))
 });
 
-const updateUserAvatar = asyncHandler(async(req, res) => {
-    const avatarLocalPath = req.file?.path
+const updateProfileImage = async (req, res, field, publicIdField) => {
+    const localPath = req.file?.path
+    let uploaded = null
+    let saved = false
 
-    if (!avatarLocalPath) {
-        throw new ApiError(400, "Avatar file is missing")
+    try {
+        if (!localPath) throw new ApiError(400, "Image file is missing")
+
+        const currentUser = await User.findById(req.user._id)
+        if (!currentUser) throw new ApiError(404, "User not found")
+
+        uploaded = await uploadOnCloudinary(localPath, "image")
+        if (!uploaded?.secure_url || !uploaded?.public_id) {
+            throw new ApiError(502, "Image upload failed")
+        }
+
+        const updatedUser = await User.findOneAndUpdate(
+            {
+                _id: currentUser._id,
+                [field]: currentUser[field] === undefined
+                    ? { $exists: false }
+                    : currentUser[field]
+            },
+            {
+                $set: {
+                    [field]: uploaded.secure_url,
+                    [publicIdField]: uploaded.public_id
+                }
+            },
+            { new: true, runValidators: true }
+        ).select("-password -refreshToken -avatarPublicId -coverImagePublicId")
+
+        if (!updatedUser) {
+            throw new ApiError(409, "Image changed by another request; try again")
+        }
+        saved = true
+
+        const previousId = currentUser[publicIdField]
+        if (previousId && previousId !== uploaded.public_id) {
+            await deleteFromCloudinary(previousId, "image")
+        }
+
+        return res.status(200).json(
+            new ApiResponse(200, updatedUser, "Profile image updated successfully")
+        )
+    } finally {
+        await removeLocalFile(localPath)
+        if (!saved) {
+            await deleteFromCloudinary(uploaded?.public_id, "image")
+        }
     }
+}
 
-    //TODO: delete old image - assignment
-
-    const avatar = await uploadOnCloudinary(avatarLocalPath)
-
-    if (!avatar?.url) {
-        throw new ApiError(502, "Avatar upload failed")
-        
-    }
-
-    const user = await User.findByIdAndUpdate(
-        req.user?._id,
-        {
-            $set:{
-                avatar: avatar.url
-            }
-        },
-        {new: true}
-    ).select("-password -refreshToken")
-
-    return res
-    .status(200)
-    .json(
-        new ApiResponse(200, user, "Avatar image updated successfully")
-    )
+const updateUserAvatar = asyncHandler(async (req, res) => {
+    return updateProfileImage(req, res, "avatar", "avatarPublicId")
 })
 
-const updateUserCoverImage = asyncHandler(async(req, res) => {
-    const coverImageLocalPath = req.file?.path
-
-    if (!coverImageLocalPath) {
-        throw new ApiError(400, "Cover image file is missing")
-    }
-
-    //TODO: delete old image - assignment
-
-
-    const coverImage = await uploadOnCloudinary(coverImageLocalPath)
-
-    if (!coverImage?.url) {
-        throw new ApiError(502, "Cover image upload failed")
-        
-    }
-
-    const user = await User.findByIdAndUpdate(
-        req.user?._id,
-        {
-            $set:{
-                coverImage: coverImage.url
-            }
-        },
-        {new: true}
-    ).select("-password -refreshToken")
-
-    return res
-    .status(200)
-    .json(
-        new ApiResponse(200, user, "Cover image updated successfully")
-    )
+const updateUserCoverImage = asyncHandler(async (req, res) => {
+    return updateProfileImage(req, res, "coverImage", "coverImagePublicId")
 })
 const getUserChannelProfile = asyncHandler(async(req, res) => {
     const {username} = req.params

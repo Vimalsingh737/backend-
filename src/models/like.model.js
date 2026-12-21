@@ -20,5 +20,13 @@ const likeSchema = new Schema({
     },
     
 }, {timestamps: true})
-
+for (const field of ["video", "comment", "tweet"]) {
+    likeSchema.index(
+        { likedBy: 1, [field]: 1 },
+        {
+            unique: true,
+            partialFilterExpression: { [field]: { $type: "objectId" } }
+        }
+    )
+}
 export const Like = mongoose.model("Like", likeSchema)
